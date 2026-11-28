@@ -249,7 +249,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 
 .material-summary { max-height: 55vh; overflow-y: auto; }
 .material-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 0; border-bottom: 1px solid var(--line, #ddd); }
-.material-row strong { flex: 1 1 100%; overflow-wrap: anywhere; }
+.material-row strong { flex: 0 0 auto; }
 .material-row progress { width: 160px; accent-color: #855daf; }
 .material-row .clip-error { flex-basis: 100%; }
 .video-card > audio { display: none; }

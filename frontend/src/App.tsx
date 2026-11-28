@@ -1537,84 +1537,62 @@ function App() {
 
           {page === 4 && (
             <div className="content-grid">
-              <section className="card wide">
-                <h2>生成任务</h2>
-                <div className="output-picker">
-                  <div>
-                    <span>输出文件</span>
-                    <strong>{output ? nameOf(output) : '尚未选择保存位置'}</strong>
-                    <small title={output}>{output || ''}</small>
-                  </div>
-                  <button className="button quiet" onClick={pickOutput} disabled={active}>
-                    选择路径
-                  </button>
-                </div>
-                <div className="progress-head">
-                  <strong>
-                    {renderState === 'done'
-                      ? '已完成，可前往设置清理缓存'
-                      : active
-                        ? '正在生成'
-                        : renderState === 'failed'
-                          ? '生成失败'
-                          : '等待开始'}
-                  </strong>
-                  <span>
-                    {doneCount} / {renderTotal || project?.play_order?.length || count} 段完成
-                  </span>
-                </div>
-                <div className="progress-track">
-                  <div
-                    style={{ width: renderTotal ? `${Math.min(100, (doneCount / renderTotal) * 100)}%` : '0%' }}
-                  />
-                </div>
-                <div className="action-line">
-                  <button
-                    className="button primary"
-                    disabled={reviewPending || !review?.renderable || !output || active || materialBlockers.length > 0}
-                    onClick={startRender}
-                  >
-                    开始生成
-                  </button>
-                  {active && (
-                    <button className="button quiet" disabled={!jobID} onClick={cancelRender}>
-                      取消生成
+              <div className="right-stack">
+                <section className="card wide">
+                  <h2>生成任务</h2>
+                  <div className="output-picker">
+                    <div>
+                      <span>输出文件</span>
+                      <strong>{output ? nameOf(output) : '尚未选择保存位置'}</strong>
+                      <small title={output}>{output || ''}</small>
+                    </div>
+                    <button className="button quiet" onClick={pickOutput} disabled={active}>
+                      选择路径
                     </button>
-                  )}
-                </div>
-                {!project && <div className="notice warn">请先导入并校对成绩。</div>}
-                {review && !review.renderable && (
-                  <div className="notice warn">成绩存在问题，请在「识别信息」选项卡校对。</div>
-                )}
-                {renderError && (
-                  <div className="notice bad" role="alert">
-                    {renderError}
                   </div>
-                )}
-              </section>
-              <aside className="right-stack">
-                {videoStates.length > 0 && <section className="card material-summary">
-                  <h2>素材准备 <span>{videoStates.filter((state) => state.material_ready).length} / {project?.songs.length || 0} 首就绪</span></h2>
-                  {unappliedVideos.length > 0 && <p className="muted">未应用片段：{unappliedVideos.length} 首</p>}
-                  {unappliedVideos.map((state) => <div className="material-row" key={`${state.song_id}:${state.difficulty}`}>
-                    <strong>#{state.index} {review?.rows[state.index - 1]?.title || state.song_id} · {state.difficulty}</strong>
-                    <span>{state.status === 'ready' && !state.material_ready ? '可预览' : videoStatusText[state.status] || state.status}</span>
-                    {['preparing', 'queued', 'downloading'].includes(state.status) && <progress aria-label={`第 ${state.index} 首素材进度`} max="1" value={state.progress < 0 ? undefined : state.progress} />}
-                    {state.error && <span className="clip-error">{state.error}</span>}
-                    {['failed', 'cancelled'].includes(state.status) && state.request_id && <button className="button quiet" disabled={active} onClick={() => { void changeVideoTask(state, true); }}>重试</button>}
-                    {['preparing', 'queued', 'downloading'].includes(state.status) && state.request_id && <button className="button quiet" disabled={active} onClick={() => { void changeVideoTask(state, false); }}>取消</button>}
-                    <button className="button text" onClick={() => jumpProblem(state.index)}>去编辑</button>
-                  </div>)}
-                  {!unappliedVideos.length && <p className="muted">所有片段已应用。</p>}
-                  {appliedPendingVideos.map((state) => <div className="material-status" key={`${state.song_id}:${state.difficulty}`}>
-                    <span>已应用 #{state.index} · {videoStatusText[state.status] || state.status}{state.error ? `：${state.error}` : ''}</span>
-                    {['preparing', 'queued', 'downloading'].includes(state.status) && <progress aria-label={`第 ${state.index} 首素材进度`} max="1" value={state.progress < 0 ? undefined : state.progress} />}
-                    {['failed', 'cancelled'].includes(state.status) && state.request_id && <button className="button quiet" disabled={active} onClick={() => { void changeVideoTask(state, true); }}>重试</button>}
-                    {['preparing', 'queued', 'downloading'].includes(state.status) && state.request_id && <button className="button quiet" disabled={active} onClick={() => { void changeVideoTask(state, false); }}>取消</button>}
-                    <button className="button text" onClick={() => jumpProblem(state.index)}>去编辑</button>
-                  </div>)}
-                </section>}
-                {(videoError || videos.error) && <p className="notice bad" role="alert">{videoError || videos.error}</p>}
+                  <div className="progress-head">
+                    <strong>
+                      {renderState === 'done'
+                        ? '已完成，可前往设置清理缓存'
+                        : active
+                          ? '正在生成'
+                          : renderState === 'failed'
+                            ? '生成失败'
+                            : '等待开始'}
+                    </strong>
+                    <span>
+                      {doneCount} / {renderTotal || project?.play_order?.length || count} 段完成
+                    </span>
+                  </div>
+                  <div className="progress-track">
+                    <div
+                      style={{ width: renderTotal ? `${Math.min(100, (doneCount / renderTotal) * 100)}%` : '0%' }}
+                    />
+                  </div>
+                  <div className="action-line">
+                    <button
+                      className="button primary"
+                      disabled={reviewPending || !review?.renderable || !output || active || materialBlockers.length > 0}
+                      onClick={startRender}
+                    >
+                      开始生成
+                    </button>
+                    {active && (
+                      <button className="button quiet" disabled={!jobID} onClick={cancelRender}>
+                        取消生成
+                      </button>
+                    )}
+                  </div>
+                  {!project && <div className="notice warn">请先导入并校对成绩。</div>}
+                  {review && !review.renderable && (
+                    <div className="notice warn">成绩存在问题，请在「识别信息」选项卡校对。</div>
+                  )}
+                  {renderError && (
+                    <div className="notice bad" role="alert">
+                      {renderError}
+                    </div>
+                  )}
+                </section>
                 <section className="card log-card">
                   <h2>
                     运行记录 <span>{logs.length}</span>
@@ -1632,6 +1610,30 @@ function App() {
                     )}
                   </div>
                 </section>
+              </div>
+              <aside className="right-stack">
+                {videoStates.length > 0 && <section className="card material-summary">
+                  <h2>素材准备 <span>{videoStates.filter((state) => state.material_ready).length} / {project?.songs.length || 0} 首就绪</span></h2>
+                  {unappliedVideos.length > 0 && <p className="muted">未应用片段：{unappliedVideos.length} 首</p>}
+                  {unappliedVideos.map((state) => <div className="material-row" key={`${state.song_id}:${state.difficulty}`}>
+                    <strong>B{String(state.index).padStart(2, '0')}</strong>
+                    <span>{state.status === 'ready' && !state.material_ready ? '可预览' : videoStatusText[state.status] || state.status}</span>
+                    {['preparing', 'queued', 'downloading'].includes(state.status) && <progress aria-label={`第 ${state.index} 首素材进度`} max="1" value={state.progress < 0 ? undefined : state.progress} />}
+                    {state.error && <span className="clip-error">{state.error}</span>}
+                    {['failed', 'cancelled'].includes(state.status) && state.request_id && <button className="button quiet" disabled={active} onClick={() => { void changeVideoTask(state, true); }}>重试</button>}
+                    {['preparing', 'queued', 'downloading'].includes(state.status) && state.request_id && <button className="button quiet" disabled={active} onClick={() => { void changeVideoTask(state, false); }}>取消</button>}
+                    <button className="button text" onClick={() => jumpProblem(state.index)}>去编辑</button>
+                  </div>)}
+                  {!unappliedVideos.length && <p className="muted">所有片段已应用。</p>}
+                  {appliedPendingVideos.map((state) => <div className="material-status" key={`${state.song_id}:${state.difficulty}`}>
+                    <span>已应用 B{String(state.index).padStart(2, '0')} · {videoStatusText[state.status] || state.status}{state.error ? `：${state.error}` : ''}</span>
+                    {['preparing', 'queued', 'downloading'].includes(state.status) && <progress aria-label={`第 ${state.index} 首素材进度`} max="1" value={state.progress < 0 ? undefined : state.progress} />}
+                    {['failed', 'cancelled'].includes(state.status) && state.request_id && <button className="button quiet" disabled={active} onClick={() => { void changeVideoTask(state, true); }}>重试</button>}
+                    {['preparing', 'queued', 'downloading'].includes(state.status) && state.request_id && <button className="button quiet" disabled={active} onClick={() => { void changeVideoTask(state, false); }}>取消</button>}
+                    <button className="button text" onClick={() => jumpProblem(state.index)}>去编辑</button>
+                  </div>)}
+                </section>}
+                {(videoError || videos.error) && <p className="notice bad" role="alert">{videoError || videos.error}</p>}
               </aside>
             </div>
           )}
