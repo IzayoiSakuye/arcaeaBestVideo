@@ -91,3 +91,8 @@ node scripts/build-ocr.ts
 ```
 
 `wails build` 生成 `build/bin/arcaea-best-video.exe`；图片导入还需要同级的 `build/bin/ocr/`。制作 Windows 安装包前准备好本地 `data/`，安装 NSIS 并运行 `wails build -nsis`。详细打包说明见 [build/README.md](build/README.md)。
+
+## 致谢
+
+感谢lowiro制作的如此精致有趣的音游，感谢发布谱面确认的（B站）雨笙Hikari、拉面面面宝、_KREAM_等一系列Up
+以及感谢读到这里并尝试使用的你
