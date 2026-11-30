@@ -14,7 +14,7 @@
 
 - **获取安装器**：可以从右侧[Releases](https://github.com/IzayoiSakuye/arcaeaBestVideo/releases)页面下载最新installer，根据安装器提示完成安装（基础资源预计占用约 195MB，还需要保留下载谱面预览的空间）
 - **准备运行环境**：
-  - 下载[FFmpeg和FFprobe](https://ffmpeg.org/download.html)，用于视频渲染与校验
+  - 下载[FFmpeg和FFprobe](https://www.gyan.dev/ffmpeg/builds/)，用于视频渲染与校验，进入网站下拉找到ffmpeg-release-essentials下载即可
   - 下载[yt-dlp](https://github.com/yt-dlp/yt-dlp)，用于从流媒体下载视频
   - Edge浏览器，用于构建画面
 
@@ -39,6 +39,8 @@
 感想和单曲片段设置属于当前作品；**重新导入或退出应用后不会保留**，请在完成编辑后再导出。下载好的录像会留在缓存中，后续可复用。
 
 ## 效果预览
+
+[【一个崭新的普通三星人的B50（旧算法三星达成！）】](https://www.bilibili.com/video/BV15F1QzPEXs) By 祝我白嫖上六级
 
 - 单曲视频生成效果：
 
