@@ -129,7 +129,83 @@ function bootstrap() {
   window.runtime = { EventsOnMultiple(name, callback) { const set = listeners.get(name) || new Set(); set.add(callback); listeners.set(name, set); return () => set.delete(callback); } };
 }
 
-test(process.env.QA_SAVES ? '真实组件：建档、切换、恢复、冲突和关窗' : process.env.QA_EDITING ? '真实组件：数字提交、下载中导航与草稿保留、长列表布局' : process.env.QA_QUERY_RACE ? '查询返回前到达的完成事件必须解除素材门禁' : '真实组件：重试、旧事件、进度、确认、切歌、清理和生成门禁', { timeout: 60000 }, async () => {
+// 在页面中测量真实边界和命中目标，防止仅检查文档宽度漏掉局部裁切。
+function measureNavigation() {
+  const all = selector => [...document.querySelectorAll(selector)];
+  const box = node => {
+    const { left, top, right, bottom } = node.getBoundingClientRect();
+    return { left, top, right, bottom };
+  };
+  const contains = (a, b) => a.left <= b.left && b.right <= a.right && a.top <= b.top && b.bottom <= a.bottom;
+  const overlap = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+  const bounds = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+  const header = box(document.querySelector('.topbar'));
+  const workspace = box(document.querySelector('.workspace'));
+  const footer = document.querySelector('.footer');
+  const errors = [];
+  const buttons = all('.topbar .nav-item');
+  const nav = buttons.map((button, i) => {
+    const label = button.querySelector('.nav-label');
+    const range = document.createRange();
+    range.selectNodeContents(label);
+    const text = box(range), rect = box(button);
+    const style = getComputedStyle(button);
+    if (!contains(bounds, header) || !contains(header, rect) || !contains(rect, text) ||
+        text.right <= text.left || text.bottom <= text.top || range.getClientRects().length !== 1)
+      errors.push('裁切 ' + i);
+    for (const x of [text.left + 1, text.right - 1, (text.left + text.right) / 2]) {
+      if (!button.contains(document.elementFromPoint(x, (text.top + text.bottom) / 2))) errors.push('遮挡 ' + i);
+    }
+    if (buttons.slice(0, i).some(prev => overlap(rect, box(prev)))) errors.push('重叠 ' + i);
+    return { label: label.textContent, rect, text, selected: button.classList.contains('selected'),
+      current: button.getAttribute('aria-current'), focused: button === document.activeElement,
+      visibleFocus: button.matches(':focus-visible') && style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0 };
+  });
+  const fields = all('.page-heading h1,.save-status,.heading-tag').map(box);
+  if (fields.some((a, i) => fields.slice(0, i).some(b => overlap(a, b)))) errors.push('页标题与状态重叠');
+  if (header.bottom > workspace.top || document.documentElement.scrollWidth > innerWidth) errors.push('导航侵入正文');
+  const bottom = all('.footer button').map(button => {
+    const b = box(button);
+    if (!contains(bounds, b) || !contains(box(footer), b) ||
+        !button.contains(document.elementFromPoint((b.left+b.right)/2, (b.top+b.bottom)/2))) errors.push('底栏按钮被遮挡');
+    return b;
+  });
+  if (footer && (box(footer).top < workspace.bottom || overlap(bottom[0], bottom[1]))) errors.push('底栏重叠');
+  return { width: innerWidth, title: document.querySelector('h1').textContent, nav, header, fields, bottom, errors };
+}
+
+function measureGeneration() {
+  const one = selector => {
+    const nodes = document.querySelectorAll(selector);
+    if (nodes.length !== 1) throw Error(selector + ' 匹配数量 ' + nodes.length);
+    return nodes[0];
+  };
+  const task = one('.output-picker').closest('section');
+  const log = one('.log-card'), panel = one('.material-summary');
+  const main = one('.main-area');
+  main.scrollTop = panel.scrollTop = 0;
+  const a = task.getBoundingClientRect(), b = log.getBoundingClientRect(), c = panel.getBoundingClientRect();
+  const rowButtons = [...panel.querySelectorAll('.material-row button.text')];
+  const overflow = [document.documentElement, main, one('.content-grid'), task, log, panel].some(el => el.scrollWidth > el.clientWidth);
+  const missed = [];
+  for (const [i, button] of rowButtons.entries()) {
+    button.scrollIntoView({ block: 'nearest' });
+    const r = button.getBoundingClientRect(), p = panel.getBoundingClientRect();
+    if (r.top < p.top - 1 || r.bottom > p.bottom + 1 || r.width <= 0 || r.height <= 0 ||
+        button.disabled || button.textContent !== '去编辑' ||
+        !button.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2))) missed.push(i+1);
+  }
+  panel.scrollTop = panel.scrollHeight;
+  const last = rowButtons.at(-1);
+  const end = last.getBoundingClientRect(), view = panel.getBoundingClientRect();
+  return { task: a.toJSON(), log: b.toJSON(), panel: c.toJSON(), overflow, count: rowButtons.length, missed,
+    last: last.closest('.material-row').querySelector('strong').textContent,
+    travel: panel.scrollTop, max: panel.scrollHeight - panel.clientHeight,
+    lastVisible: end.top >= view.top && end.bottom <= view.bottom &&
+      last.contains(document.elementFromPoint(end.x+end.width/2, end.y+end.height/2)) };
+}
+
+test(process.env.QA_NAV_LAYOUT ? '七项导航、焦点、选档与保存重试' : process.env.QA_SAVES ? '真实组件：建档、切换、恢复、冲突和关窗' : process.env.QA_EDITING ? '真实组件：数字提交、下载中导航与草稿保留、长列表布局' : process.env.QA_QUERY_RACE ? '查询返回前到达的完成事件必须解除素材门禁' : '真实组件：重试、旧事件、进度、确认、切歌、清理和生成门禁', { timeout: 60000 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), 'arcb9-ui-'));
   const frontend = resolve(import.meta.dirname);
   const server = createServer(async (request, response) => {
@@ -179,6 +255,123 @@ test(process.env.QA_SAVES ? '真实组件：建档、切换、恢复、冲突和
     };
     await send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/${process.env.QA_SAVES ? '?saves=1' : process.env.QA_EDITING ? '?editing=1' : process.env.QA_QUERY_RACE ? '?race=1' : process.env.QA_ORDER ? '?order=1' : '?qa=1'}${process.env.QA_LONG_TITLES ? '&long=1' : ''}${process.env.QA_NAV_GESTURES === 'limits' ? '&limits=1' : ''}` });
     await until(`!!document.querySelector('.nav-item')`);
+    const resize = async width => {
+      await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+      await evaluate('document.fonts.ready.then(()=>new Promise(ok=>requestAnimationFrame(()=>ok(true))))');
+    };
+    const snapshot = async name => {
+      if (!process.env.QA_SCREENSHOT) return;
+      await evaluate('document.fonts.ready.then(()=>new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(()=>ok(true)))))');
+      const shot = await send('Page.captureScreenshot');
+      const file = process.env.QA_SCREENSHOT.replace(/\.png$/, '') + '-' + name + '.png';
+      await writeFile(file, Buffer.from(shot.result.data, 'base64'));
+    };
+    const pointer = async selector => {
+      const point = await evaluate(`(() => {
+        const el = document.querySelector(${JSON.stringify(selector)});
+        el.scrollIntoView({block:'nearest'});
+        const r = el.getBoundingClientRect(), x = r.x+r.width/2, y = r.y+r.height/2;
+        return !el.disabled && el.contains(document.elementFromPoint(x,y)) ? {x,y} : null;
+      })()`);
+      assert.ok(point, selector);
+      for (const type of ['mousePressed','mouseReleased'])
+        await send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
+    };
+    const key = async (key, vk, modifiers = 0) => {
+      for (const type of ['keyDown','keyUp'])
+        await send('Input.dispatchKeyEvent', { type, modifiers, key, text: key === 'Enter' && type === 'keyDown' ? String.fromCharCode(13) : undefined, code: key === ' ' ? 'Space' : key, windowsVirtualKeyCode: vk });
+    };
+    if (process.env.QA_NAV_LAYOUT) {
+      const labels = ['导入图片 / JSON','填写感想','识别信息','编排顺序','生成视频','完成与导出','设置'];
+      const selectPage = i => pointer('.nav-item:nth-child(' + (i+1) + ')');
+      const check = async (phase, i, keyboard = false) => {
+        await until("document.querySelector('h1').textContent===" + JSON.stringify(labels[i]));
+        const info = await evaluate('(' + measureNavigation.toString() + ')()');
+        console.log('导航', phase, JSON.stringify(info));
+        assert.deepEqual(info.errors, []);
+        assert.deepEqual(info.nav.map(b => b.label), labels);
+        assert.equal(info.bottom.length, i < 5 ? 2 : 0);
+        for (const [n, b] of info.nav.entries()) {
+          assert.equal(b.selected, n === i);
+          assert.equal(b.current, n === i ? 'page' : null);
+          if (keyboard) {
+            assert.equal(b.focused, n === i);
+            assert.equal(b.visibleFocus, n === i);
+          }
+        }
+      };
+      for (const width of [480, 759, 760, 761, 800, 960, 961, 1280, 1600]) {
+        await resize(width);
+        for (const i of labels.keys()) {
+          await selectPage(i);
+          await check('无档鼠标', i);
+        }
+        await selectPage(0);
+        await key('Tab', 9);
+        await key('Tab', 9, 8);
+        for (const i of labels.keys()) {
+          if (i) await key('Tab', 9);
+          await until("document.activeElement === document.querySelectorAll('.nav-item')[" + i + "]");
+          if (i % 2) await key(' ', 32);
+          else await key('Enter', 13);
+          await check('无档键盘', i, true);
+          if (i === 0 && [480,760,761].includes(width)) await snapshot('focus-' + width);
+        }
+      }
+      await resize(480);
+      await selectPage(0);
+      await evaluate("qa.project.player.name='长名测试'+'PlayerABC123'.repeat(8)");
+      await click('JSON 导入');
+      await pointer('textarea');
+      await send('Input.insertText', { text: '{}' });
+      await click('导入');
+      await until("!!document.querySelector('.save-status.saved')");
+      await pointer('.footer .primary');
+      await check('下一步', 2);
+      await pointer('.footer .quiet');
+      await check('上一步', 1);
+      await selectPage(0);
+      await evaluate('qa.reloading=true');
+      await send('Page.reload');
+      await until("window.qa && !qa.reloading && document.querySelector('.save-picker')?.options.length===2");
+      assert.equal(await evaluate("!!document.querySelector('.save-status')"), false);
+      await evaluate("document.querySelector('.save-picker').scrollIntoView({block:'center'})");
+      await snapshot('picker');
+      await evaluate("document.querySelector('.save-picker').focus()");
+      await key('ArrowDown', 40);
+      await until("!!document.querySelector('.save-status.saved')");
+      await selectPage(2);
+      await until("!!document.querySelector('textarea')");
+      for (const width of [480,759,760,761,800]) {
+        await resize(width);
+        await evaluate("document.querySelector('.main-area').scrollTop=0");
+        await check('长名恢复', 2);
+        const status = await evaluate(`(() => {
+          const el = document.querySelector('.save-status');
+          return { name: el.textContent.includes('长名测试') && el.textContent.includes('PlayerABC123'.repeat(8)),
+            inside: el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight };
+        })()`);
+        assert.deepEqual(status, { name: true, inside: true });
+        await snapshot('long-' + width);
+      }
+      await resize(480);
+      await evaluate("qa.failure='模拟写入失败'");
+      await pointer('textarea');
+      await send('Input.insertText', { text: '重试后保留' });
+      await until("!!document.querySelector('.save-alert')");
+      await evaluate("document.querySelector('.main-area').scrollTop=0");
+      await check('写入失败', 2);
+      await snapshot('save-error');
+      await evaluate("qa.failure=''");
+      await pointer('.save-alert button');
+      await until("!!document.querySelector('.save-status.saved') && !document.querySelector('.save-alert')");
+      assert.equal(await evaluate('Object.values(qa.disk)[0].state.project.songs[0].user.comment'), '重试后保留');
+      await evaluate("document.querySelector('.main-area').scrollTop=0");
+      await check('重试通过', 2);
+      await snapshot('retry');
+      console.log('PASS：七项导航鼠标及键盘、焦点、底栏、长名选档与保存重试');
+      return;
+    }
     if (process.env.QA_SAVES) {
       await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 850, deviceScaleFactor: 1, mobile: false });
       const shot = async name => {
@@ -555,20 +748,41 @@ test(process.env.QA_SAVES ? '真实组件：建档、切换、恢复、冲突和
       assert.equal(await evaluate(`document.querySelectorAll('.material-row').length`), 0);
       for (const width of [1600, 1280, 800, 480]) {
         await evaluate(`for (const state of window.qa.states) { Object.assign(state, { confirmed: false, material_ready: false }); window.qa.emit('video:event', state); }`);
-        await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
-        await until(`document.querySelectorAll('.material-row').length === 50`);
-        const layout = await evaluate(`(() => { const panel = document.querySelector('.material-summary'), log = document.querySelector('.log-card'), main = document.querySelector('.content-grid > section'); const a = panel.getBoundingClientRect(), b = log.getBoundingClientRect(), c = main.getBoundingClientRect(); return { overflow: document.documentElement.scrollWidth > innerWidth || panel.scrollWidth > panel.clientWidth, count: document.querySelectorAll('.material-summary').length, above: a.bottom <= b.top, side: a.left >= c.right, scroll: panel.scrollHeight > panel.clientHeight }; })()`);
-        assert.equal(layout.overflow, false, `横向溢出：${width}`);
-        assert.equal(layout.count, 1); assert.equal(layout.above, true); assert.equal(layout.scroll, true);
-        if (width > 1150) assert.equal(layout.side, true);
-        await evaluate(`document.querySelector('.main-area').scrollTop = 0; document.querySelector('.material-summary').scrollTop = 0`);
-        if (process.env.QA_SCREENSHOT) {
-          await evaluate('document.fonts.ready');
-          const screenshot = await send('Page.captureScreenshot');
-          await writeFile(process.env.QA_SCREENSHOT.replace('.png', `-${width}.png`), Buffer.from(screenshot.result.data, 'base64'));
+        await resize(width);
+        await until("document.querySelectorAll('.material-row').length === 50");
+        const result = await evaluate('(' + measureGeneration.toString() + ')()');
+        console.log('生成页', width, JSON.stringify(result));
+        const { task, log, panel } = result;
+        assert.equal(result.overflow, false, '横向溢出 ' + width);
+        assert.ok(task.bottom <= log.top && task.left === log.left && task.right === log.right, '任务和日志上下同栏');
+        if (width > 1150) {
+          assert.ok(panel.left >= Math.max(task.right, log.right) && panel.top === task.top, '素材应独占右栏');
+        } else {
+          assert.ok(log.bottom <= panel.top && panel.left === task.left && panel.right === task.right, '素材应堆叠在日志下方');
         }
+        assert.equal(result.count, 50);
+        assert.deepEqual(result.missed, []);
+        assert.equal(result.last, 'B50');
+        assert.ok(result.travel > 0 && Math.abs(result.travel-result.max) <= 1 && result.lastVisible, '末行不可达');
+        await snapshot(width + '-B50');
+        await evaluate("document.querySelector('.main-area').scrollTop = document.querySelector('.material-summary').scrollTop = 0");
+        await until("document.querySelector('.main-area').scrollTop===0 && document.querySelector('.material-summary').scrollTop===0");
+        await snapshot(width);
+        await pointer('.material-row:last-child button.text');
+        await until("!!document.querySelector('dialog[open] #unsaved-clip-title')");
+        await click(width === 480 ? '应用并切换' : '继续编辑');
+        await at(width === 480 ? 50 : 2);
+        if (width === 480) {
+          await evaluate("document.querySelector('.main-area').scrollTop=0");
+          await snapshot('B50-edit');
+        }
+        await pointer('.nav-item:nth-child(5)');
+        await until("!!document.querySelector('.material-summary')");
       }
       await click('设置');
+      await until("document.querySelector('h1').textContent === '设置' && !!document.querySelector('.tool-list')");
+      await evaluate("document.querySelector('.main-area').scrollTop=0");
+      await snapshot('settings');
       assert.doesNotMatch(await evaluate('document.body.innerText'), /缓存：|素材 .* MB · 渲染/);
       console.log('PASS：12/50 延迟提交、Enter 不重复、失焦提交、取消/空值/越界/当前条目、下载中导航、链接与范围草稿保留、确认回写与生成门禁、已应用失败重试、50条列表四种窗口布局');
       return;
