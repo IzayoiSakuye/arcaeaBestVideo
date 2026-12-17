@@ -335,21 +335,19 @@ func write(root *os.Root, d document, revision string) (Save, error) {
 	if _, err = f.Write(data); err == nil {
 		err = f.Sync()
 	}
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
 	if err != nil {
+		f.Close()
 		return Save{}, writeError(root, err)
 	}
 	if revision == "" {
-		// 新建时只能发布到不存在的名字，不能用会覆盖目标的 Rename。
-		err = root.Link(temp, name)
-		if err == nil {
-			if err := root.Remove(temp); err != nil {
-				return Save{}, writeError(root, err)
-			}
+		// 由平台实现关闭写句柄并排他建档，不能先查重再用 Rename 覆盖。
+		if err := publishNew(root, f, temp, name); err != nil {
+			return Save{}, publishError(root, err)
 		}
 	} else {
+		if err := f.Close(); err != nil {
+			return Save{}, writeError(root, err)
+		}
 		current, readErr := read(root, d.ID)
 		if readErr != nil {
 			return Save{}, readErr
@@ -357,15 +355,30 @@ func write(root *os.Root, d document, revision string) (Save, error) {
 		if current.Revision != revision {
 			return Save{}, errors.New("存档已发生变化，未覆盖原文件")
 		}
-		err = root.Rename(temp, name)
-	}
-	if err != nil {
-		return Save{}, writeError(root, err)
+		if err := root.Rename(temp, name); err != nil {
+			return Save{}, writeError(root, err)
+		}
 	}
 	temp = ""
 	return d.result(data), nil
 }
 
+func publishError(root *os.Root, err error) error {
+	switch {
+	case errors.Is(err, fs.ErrExist):
+		return err
+	case errors.Is(err, errors.ErrUnsupported):
+		return fmt.Errorf("%s 所在文件系统不支持安全建档，请将应用安装到其他可写的本地磁盘后重试：%w", root.Name(), err)
+	case errors.Is(err, fs.ErrPermission):
+		return fmt.Errorf("无法在 %s 完成建档，请检查目录的写入和重命名权限后重试：%w", root.Name(), err)
+	default:
+		return fmt.Errorf("无法在 %s 安全新建存档，请检查文件占用后重试，或选择其他可写的本地安装目录：%w", root.Name(), err)
+	}
+}
+
 func writeError(root *os.Root, err error) error {
+	if errors.Is(err, errors.ErrUnsupported) {
+		return fmt.Errorf("%s 所在文件系统不支持所需的写入操作，请选择其他可写的本地安装目录后重试：%w", root.Name(), err)
+	}
 	return fmt.Errorf("无法写入 %s，请检查目录权限和磁盘空间后重试：%w", root.Name(), err)
 }
