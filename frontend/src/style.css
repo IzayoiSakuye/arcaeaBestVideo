@@ -83,7 +83,11 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .placeholder p{color:#867b91}
 .placeholder-symbol{font-size:48px;color:#b4a0ca;margin-bottom:12px}
 .placeholder .button{margin-top:12px}
-.review-toolbar{display:flex;gap:10px;align-items:center;margin-bottom:13px}
+.review-toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:13px}
+@media(max-width:600px){
+  .review-toolbar{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr))}
+  .review-toolbar .spacer{display:none}
+}
 .pending-summary{margin-bottom:13px;border-color:#c8b5df;background:#faf7ff}
 .pending-summary h2{margin-bottom:12px}
 .download-summary{margin-bottom:13px;background:#faf7ff}
