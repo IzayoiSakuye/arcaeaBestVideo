@@ -174,6 +174,69 @@ function measureNavigation() {
   return { width: innerWidth, title: document.querySelector('h1').textContent, nav, header, fields, bottom, errors };
 }
 
+// TC_UI_V111_031。逐行比较文字 Range 和控件，允许不同组换行。
+function toolbarOverlaps(parts) {
+  const hits = [];
+  for (const [i, a] of parts.entries()) {
+    for (const b of parts.slice(0, i)) {
+      if (a.name !== b.name && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom)
+        hits.push([b.name, a.name]);
+    }
+  }
+  return hits;
+}
+
+function measureToolbar() {
+  const bar = document.querySelector('.review-toolbar');
+  const main = document.querySelector('.main-area');
+  const [jump, filter] = bar.querySelectorAll('label');
+  const [number, checkbox] = bar.querySelectorAll('input');
+  const [prev, next] = bar.querySelectorAll('button');
+  const rect = ({ left, top, right, bottom }) => ({ left, top, right, bottom });
+  const box = el => rect(el.getBoundingClientRect());
+  const inside = (a, b) => b.left >= a.left && b.top >= a.top && b.right <= a.right && b.bottom <= a.bottom;
+  const controls = [jump, filter, prev, next];
+  const parts = [], labels = [], errors = [];
+  const groups = controls.map((el, i) => ({ name: ['jump', 'filter', 'prev', 'next'][i], ...box(el) }));
+  const bounds = box(bar);
+  if (!inside(box(main), bounds) || !inside({left:0,top:0,right:innerWidth,bottom:innerHeight}, bounds))
+    errors.push('工具条越界');
+  for (const el of [document.documentElement, main, bar, ...controls, number, document.querySelector('.save-status')]) {
+    if (el.scrollWidth > el.clientWidth) errors.push('横向溢出 ' + el.className);
+  }
+  for (const button of [prev, next]) {
+    const r = box(button);
+    if (button.disabled || !button.contains(document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2)))
+      errors.push('按钮不可达 ' + button.textContent);
+  }
+  for (const group of groups) if (!inside(bounds, group)) errors.push('组越界 ' + group.name);
+  function check(name, el, r) {
+    parts.push({ name, ...rect(r) });
+    if (!inside(box(el), r) || !inside(bounds, r) || !r.width || !r.height) errors.push('裁切 ' + name);
+    for (const x of [r.left + 1, (r.left + r.right) / 2, r.right - 1]) {
+      if (!el.contains(document.elementFromPoint(x, (r.top + r.bottom) / 2))) errors.push('遮挡 ' + name);
+    }
+  }
+  function text(name, el, before, after) {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    if (before) range.setEndBefore(before);
+    if (after) range.setStartAfter(after);
+    labels.push(range.toString().trim());
+    for (const r of range.getClientRects()) if (r.width > 0) check(name, el, r);
+  }
+  text('jump', jump, number);
+  check('number', number, number.getBoundingClientRect());
+  text('total', jump, null, number);
+  check('checkbox', checkbox, checkbox.getBoundingClientRect());
+  text('filter', filter, null, checkbox);
+  text('prev', prev);
+  text('next', next);
+  return { width: innerWidth, height: innerHeight, index: number.value, checked: checkbox.checked,
+    bounds, groups, parts, labels, errors, player: qa.project.player.name,
+    nameVisible: document.querySelector('.save-status').textContent.includes(qa.project.player.name) };
+}
+
 function measureGeneration() {
   const one = selector => {
     const nodes = document.querySelectorAll(selector);
@@ -540,6 +603,8 @@ test(process.env.QA_NAV_LAYOUT ? '七项导航、焦点、选档与保存重试'
       assert.equal(await evaluate("JSON.stringify(qa.disk).includes('/preview/')"),false);
       return;
     }
+    if (process.env.QA_TOOLBAR) assert.ok(process.env.QA_EDITING, 'QA_TOOLBAR 需同时启用 QA_EDITING');
+    if (process.env.QA_TOOLBAR === 'long') await evaluate("qa.project.player.name='长名测试'+'PlayerABC123'.repeat(8)");
     await click('JSON 导入');
     await evaluate(`(() => { const input = document.querySelector('textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, '{}'); input.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await click('导入');
@@ -580,6 +645,115 @@ test(process.env.QA_NAV_LAYOUT ? '七项导航、焦点、选档与保存重试'
         await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
       };
       const at = (index) => until(`document.querySelector('.heading-tag')?.textContent === '第 ${index} / 50 首'`);
+      // 在 B50 的实际切换后检查工具条，不直接设置页面或曲目状态。
+      const toolbarWidths = [480, 500, 520, 540, 560, 599, 600, 601, 760, 761, 800, 1280];
+      const checkToolbar = async index => {
+        await at(index);
+        for (const width of toolbarWidths) {
+          await resize(width);
+          await evaluate("document.querySelector('.main-area').scrollTop=0");
+          const result = await evaluate('(' + measureToolbar.toString() + ')()');
+          console.log('工具条', JSON.stringify(result));
+          assert.deepEqual([result.width, result.height, result.index, result.checked, result.nameVisible], [width, 900, String(index), false, true]);
+          assert.equal(result.player, process.env.QA_TOOLBAR === 'long' ? '长名测试' + 'PlayerABC123'.repeat(8) : 'QA');
+          assert.deepEqual(result.labels, ['跳转到第','50 首','只看有问题的曲目','← 上一首', index === 50 ? '新增歌曲 →' : '下一首 →']);
+          assert.equal(new Set(result.parts.map(p => p.name)).size, 7);
+          assert.deepEqual(toolbarOverlaps(result.parts), []);
+          assert.deepEqual(toolbarOverlaps(result.groups), []);
+          assert.deepEqual(result.errors, []);
+          if (width === 1280) assert.ok(Math.max(...result.groups.map(r => r.top)) < Math.min(...result.groups.map(r => r.bottom)));
+          const nav = await evaluate('(' + measureNavigation.toString() + ')()');
+          assert.deepEqual(nav.errors, []);
+          assert.equal(nav.bottom.length, 2);
+          assert.equal(nav.nav.length, 7);
+          assert.equal(nav.nav[2].current, 'page');
+          await snapshot('toolbar-' + index + '-' + width);
+          for (const name of ['number', 'total', 'filter', 'checkbox']) {
+            const part = result.parts.findLast(p => p.name === name);
+            const x = part.right - 2, y = (part.top + part.bottom) / 2;
+            await evaluate(`document.addEventListener('mousedown', e => {
+              qa.hit = [e.isTrusted, e.target.matches('input') ? e.target.type : e.target.matches('.compact') ? 'total' : e.target.matches('.checkline') ? 'filter' : e.target.tagName];
+            }, {once:true, capture:true}); qa.hit = null`);
+            for (const type of ['mousePressed','mouseReleased'])
+              await send('Input.dispatchMouseEvent', { type, x, y, button:'left', clickCount:1 });
+            const state = await evaluate(`[...qa.hit, document.querySelector('.review-toolbar input[type=checkbox]').checked,
+              document.querySelector('.review-toolbar input[type=number]').value]`);
+            console.log('命中', JSON.stringify({width,index,name,x,y,state}));
+            assert.deepEqual(state, [true, name, name === 'filter', String(index)]);
+          }
+        }
+      };
+      const toolbarActions = async () => {
+        const prev = '.review-toolbar button:first-of-type', next = '.review-toolbar button:last-of-type';
+        const filter = '.review-toolbar input[type=checkbox]';
+        const apply = async target => {
+          await until("!!document.querySelector('dialog[open] #unsaved-clip-title')");
+          assert.equal(await evaluate("document.querySelector('dialog[open] .primary').textContent"), '应用并切换');
+          await until("!!document.querySelector('dialog[open] .primary:enabled')");
+          await pointer('dialog[open] .primary');
+          console.log('确认应用并切换到', target);
+          await at(target);
+        };
+        await checkToolbar(50);
+        await resize(480);
+        await input(jump, '1');
+        await enter();
+        await apply(1);
+        await checkToolbar(1);
+        await resize(480);
+        await input(jump, '25');
+        await pointer('.page-heading h1');
+        await apply(25);
+        await checkToolbar(25);
+        for (const width of toolbarWidths) {
+          await resize(width);
+          await pointer(jump);
+          const tab = async (selector, backwards = false) => {
+            await key('Tab', 9, backwards ? 8 : 0);
+            const focus = await evaluate(`(() => {
+              const el = document.querySelector('${selector}'), s = getComputedStyle(el);
+              return { visible: el === document.activeElement && el.matches(':focus-visible'),
+                outline: s.outlineStyle, size: parseFloat(s.outlineWidth), border: s.borderColor };
+            })()`);
+            console.log('焦点', width, selector, JSON.stringify(focus));
+            assert.ok(focus.visible);
+            if (selector !== jump) assert.ok(focus.outline !== 'none' && focus.size > 0);
+            return focus;
+          };
+          await tab(filter);
+          const border = await evaluate(`getComputedStyle(document.querySelector('${jump}')).borderColor`);
+          assert.notEqual((await tab(jump, true)).border, border);
+          if (width === 480) await snapshot('focus-number');
+          await tab(filter);
+          if ([480, 600, 601, 1280].includes(width)) await snapshot('focus-' + width);
+          for (const expected of [true, false]) {
+            await key(' ', 32);
+            assert.equal(await evaluate(`document.querySelector('${filter}').checked`), expected);
+          }
+          await tab(prev);
+          await tab(next);
+        }
+        await resize(480);
+        await pointer(prev);
+        await until("!!document.querySelector('dialog[open] #unsaved-clip-title')");
+        await pointer('dialog[open] .quiet');
+        await until("!document.querySelector('dialog[open]')");
+        await at(25);
+        await pointer(prev);
+        await apply(24);
+        await pointer(next);
+        await apply(25);
+        await input(jump, '50');
+        await enter();
+        await at(50);
+        await pointer(next);
+        await until("document.querySelector('.heading-tag').textContent === '第 51 / 51 首' && !!document.querySelector('.save-status.saved')");
+        await snapshot('added');
+        const saved = await evaluate(`Object.values(qa.disk).map(({state:{project:p}}) => [p.player.name === qa.project.player.name,
+          p.songs.length, p.songs[49].song_id, p.songs[50].index, p.play_order.at(-1).song_index])`);
+        assert.deepEqual(saved, [[true, 51, 'qa50', 51, 51]]);
+        console.log('TC_UI_V111_031 PASS', JSON.stringify(saved));
+      };
       const generateDisabled = `[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '开始生成').disabled`;
       await click('识别信息'); await at(1);
       if (process.env.QA_NAV_GESTURES) {
@@ -770,11 +944,13 @@ test(process.env.QA_NAV_LAYOUT ? '七项导航、焦点、选档与保存重试'
         await snapshot(width);
         await pointer('.material-row:last-child button.text');
         await until("!!document.querySelector('dialog[open] #unsaved-clip-title')");
+        if (width === 480 && process.env.QA_TOOLBAR) await snapshot('B50-dialog');
         await click(width === 480 ? '应用并切换' : '继续编辑');
         await at(width === 480 ? 50 : 2);
         if (width === 480) {
           await evaluate("document.querySelector('.main-area').scrollTop=0");
           await snapshot('B50-edit');
+          if (process.env.QA_TOOLBAR) await toolbarActions();
         }
         await pointer('.nav-item:nth-child(5)');
         await until("!!document.querySelector('.material-summary')");
