@@ -36,12 +36,69 @@ function bootstrap() {
   qa.dialogOpens = 0;
   const showModal = HTMLDialogElement.prototype.showModal;
   HTMLDialogElement.prototype.showModal = function () { qa.dialogOpens++; return showModal.call(this); };
+  const disk = qa.disk = JSON.parse(localStorage.getItem('qa-projects') || '{}');
+  const persist = () => localStorage.setItem('qa-projects', JSON.stringify(disk));
+  let cursor = { id: '', session: '', revision: '' };
+  let session = 0;
+  function check(current) {
+    if (['id', 'session', 'revision'].some(key => current[key] !== cursor[key])) throw Error('游标未更新');
+  }
+  function open(current, id) {
+    check(current);
+    if (qa.openError) throw Error('读取失败');
+    cursor = { id, session: String(++session), revision: disk[id].revision };
+    return clone({ ...disk[id], cursor });
+  }
   const functions = {
+    EnableProjectCloseGuard: () => {
+      if (listeners.get('project:before-close')?.size !== 1) throw Error('关窗订阅异常');
+    },
+    ResolveProjectClose: (request, current, allow) => {
+      check(current);
+      if (qa.closeError) throw Error('桥接失败');
+      qa.closed = { request, allow };
+    },
+    ListProjectSaves: () => Object.values(disk).map(item => item.summary).sort((a,b) => b.updated_at.localeCompare(a.updated_at)),
+    OpenProjectSave: open,
+    CreateProjectSave: (current, state) => {
+      check(current);
+      if (qa.createError) throw Error('目录不可写');
+      const id = '20261217_163000_00' + Object.keys(disk).length;
+      const date = new Date().toISOString();
+      disk[id] = { revision: '1', state: clone(state), summary: { id, created_at: date, updated_at: date,
+        player_name: state.project.player.name, song_count: state.project.songs.length } };
+      persist();
+      return open(current, id);
+    },
+    UpdateProjectSave: async (current, state) => {
+      check(current);
+      if (qa.hold) await new Promise(resolve => { qa.release = () => { qa.hold = false; resolve(); }; });
+      check(current);
+      if (qa.failure) throw Error(qa.failure);
+      const file = disk[current.id];
+      file.state = clone(state);
+      file.summary.updated_at = new Date().toISOString();
+      file.summary.song_count = state.project.songs.length;
+      file.revision = String(Number(file.revision) + 1);
+      cursor = { ...current, revision: file.revision };
+      persist();
+      return cursor;
+    },
     Status: () => ({ tools: [], song_count: 2 }), Version: () => 'qa',
     CheckResourceUpdate: () => ({ update_available: false }), CheckOPAudioUpdate: () => ({ files: [] }), ThoughtAudioOptions: () => [],
-    Import: () => ({ Project: clone(project), Notes: location.search.includes('limits') ? ['#8 QA 提示', '#10 QA 提示', '#20 QA 提示'] : [] }),
+    PickFile: () => qa.path || '',
+    Import: () => {
+      if (qa.importError) throw Error('识别失败');
+      return { Project: clone(project), Notes: qa.notes || ( location.search.includes('limits') ? ['#8 QA 提示', '#10 QA 提示', '#20 QA 提示'] : []) };
+    },
     Review: (value) => ({ project: clone(value), renderable: true, problems: [], rows: value.songs.map((song) => ({ song_id: song.song_id, title: location.search.includes('long') ? '超长标题LongTitle'.repeat(18) + song.song_id : song.song_id, difficulty: 'FTR', difficulties: ['FTR'], problems: [] })) }),
-    VideoInfos: () => {
+    VideoInfos: (value) => {
+      if (location.search.includes('saves')) {
+        const result = value.songs.map((song,i) => ({ ...states[i], url: song.video?.url || '', request_id: cursor.session + i,
+          preview_ready: false, status: 'missing', material_ready: false, error: '' }));
+        if (qa.delayQuery) return new Promise(resolve => { qa.finishQuery = () => resolve(result); });
+        return result;
+      }
       const snapshot = clone(states);
       return location.search.includes('race') ? new Promise((resolve) => { qa.resolveQuery = () => resolve(snapshot); }) : snapshot;
     }, Jacket: () => '', PickOutput: () => '/qa/result.mp4',
@@ -71,7 +128,7 @@ function bootstrap() {
   window.runtime = { EventsOnMultiple(name, callback) { const set = listeners.get(name) || new Set(); set.add(callback); listeners.set(name, set); return () => set.delete(callback); } };
 }
 
-test(process.env.QA_EDITING ? '真实组件：数字提交、下载中导航与草稿保留、长列表布局' : process.env.QA_QUERY_RACE ? '查询返回前到达的完成事件必须解除素材门禁' : '真实组件：重试、旧事件、进度、确认、切歌、清理和生成门禁', { timeout: 60000 }, async () => {
+test(process.env.QA_SAVES ? '真实组件：建档、切换、恢复、冲突和关窗' : process.env.QA_EDITING ? '真实组件：数字提交、下载中导航与草稿保留、长列表布局' : process.env.QA_QUERY_RACE ? '查询返回前到达的完成事件必须解除素材门禁' : '真实组件：重试、旧事件、进度、确认、切歌、清理和生成门禁', { timeout: 60000 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), 'arcb9-ui-'));
   const frontend = resolve(import.meta.dirname);
   const server = createServer(async (request, response) => {
@@ -119,8 +176,164 @@ test(process.env.QA_EDITING ? '真实组件：数字提交、下载中导航与�
       assert.equal(await evaluate(`(() => { const button = [...document.querySelectorAll('button')].find((b) => (b.querySelector('.nav-label')?.textContent || b.textContent).trim() === ${JSON.stringify(text)}); if (!button || button.disabled) return false; button.click(); return true; })()`), true, `按钮不可达：${text}`);
       await delay(50);
     };
-    await send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/${process.env.QA_EDITING ? '?editing=1' : process.env.QA_QUERY_RACE ? '?race=1' : process.env.QA_ORDER ? '?order=1' : '?qa=1'}${process.env.QA_LONG_TITLES ? '&long=1' : ''}${process.env.QA_NAV_GESTURES === 'limits' ? '&limits=1' : ''}` });
+    await send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/${process.env.QA_SAVES ? '?saves=1' : process.env.QA_EDITING ? '?editing=1' : process.env.QA_QUERY_RACE ? '?race=1' : process.env.QA_ORDER ? '?order=1' : '?qa=1'}${process.env.QA_LONG_TITLES ? '&long=1' : ''}${process.env.QA_NAV_GESTURES === 'limits' ? '&limits=1' : ''}` });
     await until(`!!document.querySelector('.nav-item')`);
+    if (process.env.QA_SAVES) {
+      await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 850, deviceScaleFactor: 1, mobile: false });
+      const shot = async name => {
+        if (!process.env.QA_SCREENSHOT) return;
+        const image = await send('Page.captureScreenshot');
+        await writeFile(process.env.QA_SCREENSHOT + '-' + name + '.png', Buffer.from(image.result.data, 'base64'));
+      };
+      const fill = async (selector, value) => {
+        await evaluate(`(() => { const el = document.querySelector('${selector}');
+          Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),'value').set.call(el,'${value}');
+          el.dispatchEvent(new Event('input',{bubbles:true})); })()`);
+      };
+      const restart = async () => {
+        await evaluate('window.qa.reloading = true');
+        await send('Page.reload');
+        await until("window.qa && !qa.reloading && !!document.querySelector('.save-picker')");
+        assert.equal(await evaluate("!!document.querySelector('.save-status')"), false);
+      };
+      const select = async n => {
+        await until("!document.querySelector('.save-picker').disabled");
+        await evaluate(`(() => { const el = document.querySelector('.save-picker'); el.value = Object.keys(qa.disk)[${n}];
+          el.dispatchEvent(new Event('change',{bubbles:true})); })()`);
+        await until("!document.querySelector('.shell').inert");
+      };
+      const home = () => click('导入图片 / JSON');
+      const close = request => evaluate(`qa.emit('project:before-close','${request}')`);
+      const a = 'Object.values(qa.disk)[0].state';
+      await close('empty');
+      await until("qa.closed?.allow");
+      await restart();
+      await click('选择文件');
+      assert.equal(await evaluate('Object.keys(qa.disk).length'), 0);
+      await evaluate("qa.path='sample.png'; qa.importError=true; qa.notes=['#1 请核对成绩']; qa.project.player.name='Hikari'");
+      await click('选择文件');
+      await click('导入');
+      assert.equal(await evaluate('Object.keys(qa.disk).length'), 0);
+      await evaluate("qa.importError=false; qa.createError=true");
+      await click('导入');
+      await until("document.body.innerText.includes('目录不可写')");
+      await evaluate("qa.createError=false; qa.delayQuery=true");
+      await click('导入');
+      await until('!!qa.finishQuery');
+      await fill('.thought-editor input', '开场');
+      await fill('textarea','第一份感想');
+      await click('保存片段');
+      await click('识别信息');
+      await click('标记已核对');
+      await fill('textarea','第一份评语');
+      await click('编排顺序');
+      await click('移除'); await click('移除');
+      await home();
+      await evaluate("qa.delayQuery=false; qa.notes=[]; const song=qa.project.songs[0]; song.score.achievement=98; song.video.url+='0'; song.clip.start_ms=1000");
+      await click('JSON 导入');
+      await fill('textarea','{}');
+      await click('导入');
+      await until('Object.keys(qa.disk).length===2');
+      assert.deepEqual(await evaluate(a + '.project.play_order'), []);
+      assert.deepEqual(await evaluate(a + '.acknowledged_notes'), [0]);
+      await click('识别信息');
+      await until("document.querySelector('input[max=\"10000000\"]').value==='9800000'");
+      await home();
+      await until("document.querySelector('.save-picker').options.length===3");
+      await shot('home');
+      await evaluate('qa.openError=true');
+      await select(0);
+      await until("document.body.innerText.includes('读取失败')");
+      await evaluate('qa.openError=false');
+      await select(0);
+      await until("document.querySelector('textarea')?.value==='第一份感想'");
+      await evaluate("qa.finishQuery(); qa.emit('video:event',{...qa.states[0],request_id:'10',error:'过期事件'})");
+      await click('识别信息');
+      await until("document.body.innerText.includes('撤销核对')");
+      assert.equal(await evaluate("document.querySelector('textarea').value"), '第一份评语');
+      assert.equal(await evaluate("document.querySelector('input[max=\"10000000\"]').value"), '9900000');
+      assert.equal(await evaluate("document.body.innerText.includes('过期事件')"), false);
+      await until("!!document.querySelector('.clip-times input')");
+      await fill('.clip-times input','0:00.5');
+      await evaluate('window.confirm=()=>false');
+      await close('clip');
+      await until("qa.closed?.request==='clip' && !qa.closed.allow");
+      await home();
+      await click('手动新建分表');
+      assert.equal(await evaluate('Object.keys(qa.disk).length'), 2);
+      await click('识别信息');
+      assert.equal(await evaluate("document.querySelector('.clip-times input').value"), '0:00.5');
+      await fill('.clip-times input','0:00');
+      await click('生成视频'); await click('选择路径');
+      assert.equal(await evaluate("[...document.querySelectorAll('button')].find(b=>b.textContent==='开始生成').disabled"), true);
+      await click('识别信息');
+      await fill('textarea','立即关窗');
+      await close('quick');
+      await until("qa.closed?.request==='quick' && qa.closed.allow");
+      assert.equal(await evaluate(a + '.project.songs[0].user.comment'),'立即关窗');
+      await restart();
+      for (const n of [0,1]) {
+        await select(n);
+        await until("qa.calls.filter(c=>c.name==='VideoInfos').length===" + (n+1));
+        const restored = await evaluate("qa.calls.filter(c=>c.name==='VideoInfos').at(-1).args[0].songs[0]");
+        assert.equal(restored.score.achievement,99-n);
+        assert.equal(restored.clip.start_ms,n*1000);
+        assert.equal(restored.video.url.endsWith('p=10'),!!n);
+        if (n === 1) {
+          await click('生成视频'); await click('选择路径');
+          assert.equal(await evaluate("[...document.querySelectorAll('button')].find(b=>b.textContent==='开始生成').disabled"), true);
+        }
+        await home();
+      }
+      await click('手动新建分表');
+      await until("document.querySelector('.heading-tag')?.innerText.includes('1 / 1')");
+      await click('新增歌曲 →');
+      await until("Object.values(qa.disk)[2].state.project.songs.length===2");
+      await click('填写感想');
+      await fill('textarea','尚未保存');
+      await evaluate('window.confirm=()=>false');
+      await home(); await select(0);
+      await evaluate('qa.closeError=true');
+      await close('interrupted');
+      await until("document.body.innerText.includes('重试取消关窗')");
+      await evaluate('qa.closeError=false');
+      await click('重试取消关窗');
+      await until("qa.closed?.request==='interrupted' && !qa.closed.allow");
+      await close('cancel');
+      await until("qa.closed?.request==='cancel' && !qa.closed.allow");
+      await evaluate('window.confirm=()=>true');
+      await select(1);
+      await click('识别信息');
+      await evaluate("qa.failure='无法写入，请检查目录权限后重试'");
+      await fill('textarea','待重试');
+      await close('failed');
+      await until("qa.closed?.request==='failed' && !qa.closed.allow");
+      await home();
+      await shot('error');
+      await evaluate("qa.failure=''");
+      await click('重试保存');
+      await until("document.querySelector('.save-status').textContent.includes('已保存')");
+      await click('识别信息');
+      await evaluate("qa.failure='存档已被其他程序修改'");
+      await fill('textarea','保留副本');
+      await until("document.body.innerText.includes('存档已被其他程序修改')");
+      await click('另存为新档');
+      await until('Object.keys(qa.disk).length===4');
+      assert.equal(await evaluate("Object.values(qa.disk)[1].state.project.songs[0].user.comment"),'待重试');
+      await click('识别信息');
+      await evaluate("qa.failure=''; qa.hold=true");
+      await fill('textarea','旧响应');
+      await until('!!qa.release');
+      await fill('textarea','关窗前最后一次编辑');
+      await close('last'); await close('last');
+      assert.notEqual(await evaluate('qa.closed.request'),'last');
+      await evaluate('qa.release()');
+      await until("qa.closed?.request==='last' && qa.closed.allow");
+      assert.equal(await evaluate("qa.calls.filter(c=>c.name==='ResolveProjectClose' && c.args[0]==='last').length"),1);
+      assert.equal(await evaluate("Object.values(qa.disk)[3].state.project.songs[0].user.comment"),'关窗前最后一次编辑');
+      assert.equal(await evaluate("JSON.stringify(qa.disk).includes('/preview/')"),false);
+      return;
+    }
     await click('JSON 导入');
     await evaluate(`(() => { const input = document.querySelector('textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, '{}'); input.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await click('导入');
