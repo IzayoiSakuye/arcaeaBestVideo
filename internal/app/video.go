@@ -228,17 +228,18 @@ func NewPreviewHandler(a *App) http.Handler {
 }
 
 func (a *App) ApplyVideoLink(songID, difficulty, raw string) (string, error) {
+	session := a.projectSession()
 	if err := a.validateVideoSourceKey(songID, difficulty); err != nil {
 		return "", err
 	}
 	if strings.TrimSpace(raw) == "" {
-		return "", a.saveVideoSource(songID, difficulty, nil)
+		return "", a.saveVideoSourceForSession(session, songID, difficulty, nil)
 	}
 	link, err := resource.VideoURL(raw)
 	if err != nil {
 		return "", err
 	}
-	if err := a.saveVideoSource(songID, difficulty, &score.VideoRef{URL: link}); err != nil {
+	if err := a.saveVideoSourceForSession(session, songID, difficulty, &score.VideoRef{URL: link}); err != nil {
 		return "", err
 	}
 	return link, nil
@@ -246,6 +247,7 @@ func (a *App) ApplyVideoLink(songID, difficulty, raw string) (string, error) {
 
 // PickVideoFile 验证用户选择的视频
 func (a *App) PickVideoFile(songID, difficulty string) (string, error) {
+	session := a.projectSession()
 	if err := a.validateVideoSourceKey(songID, difficulty); err != nil {
 		return "", err
 	}
@@ -270,7 +272,7 @@ func (a *App) PickVideoFile(songID, difficulty string) (string, error) {
 	if err := resource.ValidVideo(a.context(), ffprobe, abs); err != nil {
 		return "", err
 	}
-	if err := a.saveVideoSource(songID, difficulty, &score.VideoRef{LocalPath: abs}); err != nil {
+	if err := a.saveVideoSourceForSession(session, songID, difficulty, &score.VideoRef{LocalPath: abs}); err != nil {
 		return "", err
 	}
 	return abs, nil

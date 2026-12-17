@@ -127,7 +127,7 @@ type Project struct {
 	Songs         []Song     `json:"songs"`
 	Thoughts      []Thought  `json:"thoughts,omitempty"`
 	Thought       *Thought   `json:"thought,omitempty"`
-	PlayOrder     []PlayItem `json:"play_order,omitempty"`
+	PlayOrder     []PlayItem `json:"play_order,omitzero"`
 }
 
 // SchemaVersion 是当前支持的契约版本

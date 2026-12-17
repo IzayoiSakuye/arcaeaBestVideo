@@ -19,6 +19,8 @@ type App struct {
 	resourceUpdating bool
 	opUpdating       bool
 	mu               sync.Mutex
+	project          ProjectCursor
+	closeGuard       projectCloseGuard
 	jobID            string
 	cancel           context.CancelFunc
 	cataOnce         sync.Once

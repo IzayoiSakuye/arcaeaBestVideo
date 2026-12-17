@@ -102,6 +102,7 @@ func (a *App) PrepareVideo(song score.Song) (VideoState, error) {
 }
 
 func (a *App) prepareVideo(song score.Song, expectedID string) (VideoState, error) {
+	session := a.projectSession()
 	release := a.beginCacheUse()
 	defer release()
 	if err := a.validateVideoSourceKey(song.SongID, song.Difficulty.Name); err != nil {
@@ -111,7 +112,7 @@ func (a *App) prepareVideo(song score.Song, expectedID string) (VideoState, erro
 	if err != nil {
 		return VideoState{}, err
 	}
-	if song.Video == nil {
+	if song.Video == nil && session == "" {
 		sources, err := loadVideoSources()
 		if err != nil {
 			return VideoState{}, err
@@ -146,6 +147,10 @@ func (a *App) prepareVideo(song score.Song, expectedID string) (VideoState, erro
 	}
 	confirmed := score.ClipConfirmed(song)
 	a.mu.Lock()
+	if session != a.project.Session {
+		a.mu.Unlock()
+		return VideoState{}, fmt.Errorf("存档已切换，请重新准备录像")
+	}
 	if expectedID != "" && (a.videoTasks[key] == nil || a.videoTasks[key].State.RequestID != expectedID) {
 		a.mu.Unlock()
 		return VideoState{}, fmt.Errorf("素材任务已改变")

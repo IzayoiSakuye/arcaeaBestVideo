@@ -5,6 +5,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"rhythm-game-bvideo/internal/store"
 )
 
 // ClearCache 清除可重建的渲染缓存；录像由用户单独决定是否删除
@@ -21,6 +23,23 @@ func (a *App) ClearCache(includeVideos bool) error {
 	names := []string{"pipeline", "thought"}
 	if includeVideos {
 		names = append(names, "clips")
+	}
+	// 自选安装目录可能落在缓存树内，先检查实际路径再开始清理。
+	exeDir, err := store.ExecutableDir()
+	if err != nil {
+		return fmt.Errorf("无法定位应用目录，已取消清理：%w", err)
+	}
+	for _, name := range names {
+		target, err := filepath.EvalSymlinks(filepath.Join(cache, name))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("无法定位缓存目录：%w", err)
+		}
+		if within(target, exeDir) {
+			return fmt.Errorf("缓存目录包含应用和存档，已取消清理")
+		}
 	}
 	for _, path := range a.previewLeases {
 		for _, name := range names {

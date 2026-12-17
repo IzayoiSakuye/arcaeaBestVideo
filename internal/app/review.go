@@ -41,8 +41,7 @@ type SongChoice struct {
 	Difficulties []string `json:"difficulties"`
 }
 
-// Review 每次从当前草稿重算，返回补全后的 Project
-func (a *App) Review(project *score.Project) (*ReviewResult, error) {
+func (a *App) resolveProject(project *score.Project) (*score.Resolved, error) {
 	if project == nil {
 		return nil, fmt.Errorf("缺少成绩数据")
 	}
@@ -54,21 +53,18 @@ func (a *App) Review(project *score.Project) (*ReviewResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	resolved, err := score.ValidateBytes(b, "<当前成绩>", cata)
+	return score.ValidateBytes(b, "<当前成绩>", cata)
+}
+
+// Review 每次从当前草稿重算，返回补全后的 Project
+func (a *App) Review(project *score.Project) (*ReviewResult, error) {
+	resolved, err := a.resolveProject(project)
 	if err != nil {
 		return nil, err
 	}
-	sources, err := loadVideoSources()
-	if err != nil {
-		return nil, err
-	}
-	for i := range resolved.Project.Songs {
-		song := &resolved.Project.Songs[i]
-		if song.Video != nil {
-			continue
-		}
-		if source, ok := sources[videoSourceKey(song.SongID, song.Difficulty.Name)]; ok {
-			song.Video = &source
+	if a.projectSession() == "" {
+		if err := seedVideoSources(resolved.Project, resolved.Project.Songs); err != nil {
+			return nil, err
 		}
 	}
 	out := &ReviewResult{Project: resolved.Project, Rows: make([]ReviewRow, 0, len(resolved.Rows)),

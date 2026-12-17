@@ -73,6 +73,7 @@ func outputFile(path string) (string, error) {
 
 // StartRender 是渲染全流程
 func (a *App) StartRender(project *score.Project, output string, replace bool) (RenderStart, error) {
+	session := a.projectSession()
 	var start RenderStart
 	review, err := a.Review(project)
 	if err != nil {
@@ -174,6 +175,10 @@ func (a *App) StartRender(project *score.Project, output string, replace bool) (
 	}
 
 	a.mu.Lock()
+	if session != a.project.Session {
+		a.mu.Unlock()
+		return start, fmt.Errorf("存档已切换，请重新确认生成内容")
+	}
 	if a.cancel != nil || a.videoWorker || a.videoCancel != nil || a.thoughtBusy {
 		a.mu.Unlock()
 		return start, fmt.Errorf("已有生成或素材获取任务正在运行")
