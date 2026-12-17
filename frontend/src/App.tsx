@@ -32,6 +32,8 @@ import { useVideoPreparation } from './useVideoPreparation';
 import VideoPreview from './PreviewMedia';
 import { clipRangeError, formatClipTime, parseClipTime } from './clip';
 import ThoughtEditor from './ThoughtEditor';
+import SavePicker from './SavePicker';
+import { useProjectSave } from './useProjectSave';
 import Arrangement from './Arrangement';
 import { emptyThought, sameThought, thoughtFromProject, type ThoughtDraft } from './thought';
 
@@ -81,7 +83,7 @@ function App() {
   const [importMode, setImportMode] = useState<'image' | 'json'>('image');
   const [importPath, setImportPath] = useState('');
   const [jsonText, setJsonText] = useState('');
-  const [importBusy, setImportBusy] = useState(false);
+  const [sourceBusy, setSourceBusy] = useState(false);
   const [importError, setImportError] = useState('');
   const [notes, setNotes] = useState<string[]>([]);
   const [acknowledgedNotes, setAcknowledgedNotes] = useState<number[]>([]);
@@ -161,6 +163,7 @@ function App() {
       .catch((error) => setBgmError(errorText(error)))
       .finally(() => setBgmLoading(false));
     const offJob = EventsOn('job:event', (event: Event) => {
+      if (!outputRef.current) return;
       setLogs((old) => [
         ...old,
         { ...event, time: new Date().toLocaleTimeString('zh-CN', { hour12: false }) },
@@ -420,59 +423,25 @@ function App() {
     }
   }
   async function chooseImport() {
+    const epoch = lifecycle.current;
     try {
       const path = await PickFile(importMode === 'image');
-      if (path) {
+      if (path && epoch === lifecycle.current) {
         setImportPath(path);
         if (importMode === 'json') setJsonText('');
       }
     } catch (error) {
-      setImportError(errorText(error));
+      if (epoch === lifecycle.current) setImportError(errorText(error));
     }
   }
-  async function doImport() {
-    if (renderState === 'starting' || renderState === 'running') return;
+  async function importDraft() {
     setImportError('');
-    setImportBusy(true);
-    try {
-      const draft = await Import(importMode, importPath, importMode === 'json' ? jsonText : '');
-      if (!draft.Project) throw new Error('导入结果没有成绩数据');
-      const importedThoughts = draft.Project.thoughts?.length ? draft.Project.thoughts : draft.Project.thought ? [draft.Project.thought] : [];
-      const thoughts = importedThoughts.map((thought) => new score.Thought({ ...thought, id: thought.id || crypto.randomUUID() }));
-      const importedProject = { ...draft.Project, thoughts, thought: undefined } as score.Project;
-      reviewSeq.current++;
-      lifecycle.current++;
-      setProjectEpoch(lifecycle.current);
-      setClipDrafts({});
-      setClipSaving(false);
-      setSwitchTarget(null);
-      switchDialog.current?.close();
-      setProject(importedProject);
-      setThoughtID(thoughts[0]?.id || null);
-      setThoughtDraft(thoughtFromProject(thoughts[0]) || emptyThought());
-      setThoughtEditorVersion((version) => version + 1);
-      setNotes(draft.Notes || []);
-      setAcknowledgedNotes([]);
-      setJudgmentTexts({});
-      setScoreTexts({});
-      setSongIndex(0);
-      setReview(null);
-      setReviewPending(true);
-      setVideoLinkDrafts({});
-      setVideoError('');
-      setFinished('');
-      setOutput('');
-      setRenderState('idle');
-      setRenderError('');
-      setLogs([]);
-      setRenderTotal(0);
-      setJobID('');
-      setPage(1);
-    } catch (error) {
-      setImportError(errorText(error));
-    } finally {
-      setImportBusy(false);
-    }
+    const draft = await Import(importMode, importPath, importMode === 'json' ? jsonText : '');
+    if (!draft.Project) throw new Error('导入结果没有成绩数据');
+    const items = draft.Project.thoughts?.length ? draft.Project.thoughts : draft.Project.thought ? [draft.Project.thought] : [];
+    const thoughts = items.map(item => new score.Thought({ ...item, id: item.id || crypto.randomUUID() }));
+    return { project: { ...draft.Project, thoughts, thought: undefined } as score.Project,
+      notes: draft.Notes || [], acknowledged_notes: [] };
   }
   function editSongAt(index: number, edit: (song: score.Song) => void) {
     reviewSeq.current++;
@@ -490,20 +459,29 @@ function App() {
   function editSong(edit: (song: score.Song) => void) {
     editSongAt(songIndex, edit);
   }
-  function addBlankSong() {
-    if (active) return;
-    const blank = { index: (project?.songs.length || 0) + 1, song_id: '',
+  function blankSong(index: number) {
+    return { index, song_id: '',
       difficulty: { name: '', level: '', constant: 0 },
       score: { achievement: 0, rank: '', clear_type: '', pure: 0, far: 0, lost: 0 },
       user: { comment: '' } } as score.Song;
+  }
+  async function manualDraft() {
+    const fresh = new score.Project({
+      schema_version: 1, game: 'arcaea', region: '',
+      player: { name: '', rating: 0, rating_label: '' },
+      snapshot_at: new Date().toISOString(), source: { type: 'manual', provider: 'user', confidence: 1 },
+      defaults: { clips: { start_ms: 0, duration_ms: 10000 } },
+      songs: [blankSong(1)], thoughts: [], play_order: [{ kind: 'song', song_index: 1 }],
+    });
+    return { project: fresh, notes: [], acknowledged_notes: [] };
+  }
+  function addBlankSong() {
+    if (active || !project) return;
+    const blank = blankSong(project.songs.length + 1);
+    reviewSeq.current++;
+    setReviewPending(true);
     setProject((current) => {
-      if (!current) return new score.Project({
-        schema_version: 1, game: 'arcaea', region: '',
-        player: { name: '', rating: 0, rating_label: '' },
-        snapshot_at: new Date().toISOString(), source: { type: 'manual', provider: 'user', confidence: 1 },
-        defaults: { clips: { start_ms: 0, duration_ms: 10000 } },
-        songs: [blank], thoughts: [], play_order: [{ kind: 'song', song_index: 1 }],
-      });
+      if (!current) return current;
       return { ...current, songs: [...current.songs, blank],
         play_order: current.play_order ? [...current.play_order, { kind: 'song', song_index: blank.index }] : undefined,
       } as score.Project;
@@ -587,20 +565,22 @@ function App() {
     if (next !== undefined) requestSong(next);
   }
   async function pickOutput() {
+    const epoch = lifecycle.current;
     try {
       const path = await PickOutput();
-      if (path) {
+      if (path && epoch === lifecycle.current) {
         setOutput(path);
         setRenderError('');
       }
     } catch (error) {
-      setRenderError(errorText(error));
+      if (epoch === lifecycle.current) setRenderError(errorText(error));
     }
   }
   async function applyVideoLink() {
     if (!song) return;
     const index = songIndex;
     const epoch = lifecycle.current;
+    setSourceBusy(true);
     const operation = ++sourceChangeSeq.current;
     const source = videoSourceKey([song]);
     setVideoError('');
@@ -613,12 +593,15 @@ function App() {
       });
     } catch (error) {
       if (epoch === lifecycle.current && operation === sourceChangeSeq.current && videoSourceKey(latestEdit.current.project?.songs[index] ? [latestEdit.current.project.songs[index]] : []) === source) setVideoError(errorText(error));
+    } finally {
+      if (operation === sourceChangeSeq.current) setSourceBusy(false);
     }
   }
   async function pickVideo() {
     if (!song) return;
     const index = songIndex;
     const epoch = lifecycle.current;
+    setSourceBusy(true);
     const operation = ++sourceChangeSeq.current;
     const source = videoSourceKey([song]);
     setVideoError('');
@@ -632,6 +615,8 @@ function App() {
       });
     } catch (error) {
       if (epoch === lifecycle.current && operation === sourceChangeSeq.current && videoSourceKey(latestEdit.current.project?.songs[index] ? [latestEdit.current.project.songs[index]] : []) === source) setVideoError(errorText(error));
+    } finally {
+      if (operation === sourceChangeSeq.current) setSourceBusy(false);
     }
   }
   async function downloadVideo() {
@@ -648,7 +633,7 @@ function App() {
     } catch (error) { setVideoError(errorText(error)); }
   }
   async function startRender() {
-    if (reviewPending || !review?.project || !output || materialBlockers.length) return;
+    if (reviewPending || !review?.project || !output || project?.play_order?.length === 0 || materialBlockers.length) return;
     setRenderError('');
     setLogs([]);
     setRenderTotal(project?.play_order?.length ?? review.project.songs.length);
@@ -792,8 +777,69 @@ function App() {
   const doneCount = logs.filter((event) => event.stage === 'render' && ['done', 'skipped'].includes(event.status)).length;
   const active = renderState === 'starting' || renderState === 'running';
 
+  const hasDraft = !sameThought(thoughtDraft, thoughtFromProject(project?.thoughts?.find(item => item.id === thoughtID)) || emptyThought()) ||
+    project?.songs.some((item, index) => {
+      const key = `${projectEpoch}:${index}:${videoSourceKey([item])}`;
+      const range = clipDrafts[key];
+      const url = videoStates.find(state => state.index === index + 1)?.url ?? item.video?.url ?? '';
+      return (videoLinkDrafts[key] !== undefined && videoLinkDrafts[key] !== url) ||
+        (range && (parseClipTime(range.start) !== (item.clip?.start_ms || 0) / 1000 ||
+          parseClipTime(range.end) !== ((item.clip?.start_ms || 0) + (item.clip?.duration_ms || 10000)) / 1000));
+    });
+  const busy = active || sourceBusy || clipSaving || cacheBusy || resourceBusy;
+  const saves = useProjectSave({
+    draft: project ? { project, notes, acknowledged_notes: acknowledgedNotes } : null,
+    busy,
+    confirmLeave: () => !hasDraft || window.confirm('还有未应用的录像修改或未保存的感想。确定放弃这些草稿并继续？取消可返回编辑。'),
+    restore(next) {
+      reviewSeq.current++;
+      setProjectEpoch(++lifecycle.current);
+      attempted.current.clear();
+      sourceChangeSeq.current++;
+      setClipDrafts({});
+      setClipSaving(false);
+      setSwitchTarget(null);
+      switchDialog.current?.close();
+      setImportPath('');
+      setJsonText('');
+      setImportError('');
+      setProject(next.project);
+      const first = next.project.thoughts?.[0];
+      setThoughtID(first?.id || null);
+      setThoughtDraft(thoughtFromProject(first) || emptyThought());
+      setThoughtEditorVersion(version => version + 1);
+      setNotes(next.notes);
+      setAcknowledgedNotes(next.acknowledged_notes);
+      setJudgmentTexts({});
+      setScoreTexts({});
+      setSongIndex(0);
+      setSearch('');
+      setChoices([]);
+      setOnlyProblems(false);
+      setSongJumpDraft(null);
+      songJumpPointer.current = false;
+      setReview(null);
+      setReviewError('');
+      setReviewPending(true);
+      setVideoLinkDrafts({});
+      setVideoError('');
+      setFinished('');
+      outputRef.current = '';
+      setOutput('');
+      setRenderState('idle');
+      setRenderError('');
+      setLogs([]);
+      setRenderTotal(0);
+      setJobID('');
+      setPage(next.project.source.type === 'manual' && !next.project.songs[0].song_id ? 2 : 1);
+    },
+  });
+  const importBusy = saves.locked || busy;
+  useEffect(() => {
+    if (saves.failure || saves.message) document.querySelector('.save-alert')?.scrollIntoView({ block: 'nearest' });
+  }, [saves.failure, saves.message, saves.locked]);
   return (
-    <div className="shell">
+    <div className="shell" inert={saves.locked}>
       <header className="topbar">
           <nav aria-label="制作流程">
             {pages.slice(0, 6).map((label, index) => (
@@ -817,9 +863,23 @@ function App() {
             <div>
               <h1>{pages[page]}</h1>
             </div>
+            {saves.summary && <span role="status" className={`save-status ${saves.status === '已保存' ? 'saved' : ''}`} title={saves.summary.id + '.json'}>
+              {project?.player.name || '未命名'} · {saves.summary.id} · {saves.status}{hasDraft ? '（不含草稿）' : ''}
+            </span>}
             {page === 2 && count > 0 && <span className="heading-tag">第 {songIndex + 1} / {count} 首</span>}
           </div>
 
+          {saves.failure && <div className="notice bad save-alert" role="alert">
+            <span>编辑尚未写入。{saves.failure}</span>
+            <button className="button quiet" onClick={saves.flush}>重试保存</button>
+            <button className="button quiet" disabled={busy} onClick={() => saves.change({ copy: true })}>另存为新档</button>
+          </div>}
+          {saves.message && <div className="notice bad save-alert" role="alert"><span>{saves.message}</span>
+            <button className="button text" onClick={saves.dismiss}>知道了</button></div>}
+          {saves.retryCancel && <div className="notice bad save-alert" role="alert"><span>无法取消关窗请求，请重试解除拦截。</span>
+            <button className="button quiet" onClick={saves.retryCancel}>重试取消关窗</button></div>}
+          {saves.guardError && <div className="notice bad save-alert" role="alert"><span>关窗保护未启用，请确认保存后再退出。{saves.guardError}</span>
+            <button className="button quiet" onClick={saves.retryGuard}>重试启用</button></div>}
           {page === 6 && (
             <div className="content-grid">
               <section className="card wide">
@@ -957,7 +1017,7 @@ function App() {
                     JSON 导入
                   </button>
                 </div>
-                <div className="file-box">
+                <div className={importMode === 'json' ? 'file-box compact' : 'file-box'}>
                   <span className="file-glyph">↑</span>
                   <strong>
                     {importPath
@@ -966,7 +1026,6 @@ function App() {
                         ? '选择 B50 成绩图'
                         : '选择 JSON 文件'}
                   </strong>
-                  {importMode === 'json'}
                   <button className="button quiet" onClick={chooseImport}>
                     选择文件
                   </button>
@@ -993,11 +1052,11 @@ function App() {
                       active ||
                       (!importPath && !(importMode === 'json' && jsonText.trim()))
                     }
-                    onClick={doImport}
+                    onClick={() => saves.change({ create: importDraft })}
                   >
-                    {importBusy ? '正在导入…' : '导入'}
+                    {saves.locked ? '处理中…' : '导入'}
                   </button>
-                  <button className="button quiet" disabled={importBusy || active} onClick={addBlankSong}>手动新增歌曲</button>
+                  <button className="button quiet" disabled={importBusy || active} onClick={() => saves.change({ create: manualDraft })}>手动新建分表</button>
                 </div>
                 {importError && (
                   <div className="notice bad" role="alert">
@@ -1006,7 +1065,8 @@ function App() {
                 )}
               </section>
               <aside className="card side-card">
-                <h2>导入结果</h2>
+                <SavePicker key={saves.revision} current={saves.summary} disabled={importBusy} open={id => saves.change({ id })} />
+                <h2>当前分表</h2>
                 {project ? (
                   <>
                     <div className="status-figure">
@@ -1561,7 +1621,7 @@ function App() {
                             : '等待开始'}
                     </strong>
                     <span>
-                      {doneCount} / {renderTotal || project?.play_order?.length || count} 段完成
+                      {doneCount} / {renderTotal || (project?.play_order?.length ?? count)} 段完成
                     </span>
                   </div>
                   <div className="progress-track">
@@ -1572,7 +1632,7 @@ function App() {
                   <div className="action-line">
                     <button
                       className="button primary"
-                      disabled={reviewPending || !review?.renderable || !output || active || materialBlockers.length > 0}
+                      disabled={reviewPending || !review?.renderable || !output || active || project?.play_order?.length === 0 || materialBlockers.length > 0}
                       onClick={startRender}
                     >
                       开始生成
@@ -1583,6 +1643,7 @@ function App() {
                       </button>
                     )}
                   </div>
+                  {project?.play_order?.length === 0 && <div className="notice warn">请先在「编排顺序」中加入片段。</div>}
                   {!project && <div className="notice warn">请先导入并校对成绩。</div>}
                   {review && !review.renderable && (
                     <div className="notice warn">成绩存在问题，请在「识别信息」选项卡校对。</div>

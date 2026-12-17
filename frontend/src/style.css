@@ -258,3 +258,14 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .material-status { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 0; font-size: 13px; border-top: 1px solid #eee8f2; }
 .material-status span { flex: 1 1 100%; overflow-wrap: anywhere; }
 .material-status progress { max-width: 100%; }
+
+.file-box.compact{min-height:0;padding:14px}
+.file-box.compact .file-glyph{display:none}
+.save-picker{width:100%;padding:10px;border:1px solid #cfc3dc;border-radius:4px;background:white;color:#514365}
+.save-refresh{margin-left:auto;font-size:13px;min-height:0}
+.save-errors{margin-top:12px;color:#a23e50;font-size:13px;overflow-wrap:anywhere}
+.save-status{margin-left:auto;padding-left:12px;margin-right:14px;font-size:13px;color:#655973;overflow-wrap:anywhere;min-width:0}
+.save-status.saved{color:#2f7d61}
+.save-alert{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:0 0 14px}
+.save-alert span{flex:1;min-width:160px;overflow-wrap:anywhere}
+.page-heading h1,.heading-tag{white-space:nowrap}

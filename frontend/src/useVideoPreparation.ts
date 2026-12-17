@@ -69,11 +69,15 @@ export function useVideoPreparation(project: score.Project | null, identity: str
     } catch (reason) {
       if (current === session.current && current.alive) {
         setError(String(reason));
-        const failed = events.filter((event) => songKey(event) === id && (!song.video?.url || event.url === song.video.url) && ['failed', 'cancelled'].includes(event.status)).at(-1);
-        if (failed) {
-          const index = project?.songs.findIndex((item) => item.song_id === song.song_id && item.difficulty.name === song.difficulty.name) ?? -1;
-          current.states = current.states.filter((item) => songKey(item) !== id);
-          if (index >= 0) current.states.push({ ...failed, index: index + 1 });
+        // 失败响应没有任务编号。切回同一谱面时，须由当前档查询确认失败事件归属。
+        if (project && events.some(event => ['failed', 'cancelled'].includes(event.status))) {
+          const states = await VideoInfos(project).catch(() => []);
+          if (current !== session.current || !current.alive) return null;
+          const failed = states.find(state => songKey(state) === id && ['failed', 'cancelled'].includes(state.status));
+          if (failed) {
+            current.states = current.states.filter(item => songKey(item) !== id);
+            current.states.push(failed);
+          }
         }
       }
       return null;
