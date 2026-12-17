@@ -87,7 +87,8 @@ function bootstrap() {
     Status: () => ({ tools: [], song_count: 2 }), Version: () => 'qa',
     CheckResourceUpdate: () => ({ update_available: false }), CheckOPAudioUpdate: () => ({ files: [] }), ThoughtAudioOptions: () => [],
     PickFile: () => qa.path || '',
-    Import: () => {
+    Import: async () => {
+      if (qa.delayImport) await new Promise(resolve => { qa.finishImport = resolve; });
       if (qa.importError) throw Error('识别失败');
       return { Project: clone(project), Notes: qa.notes || ( location.search.includes('limits') ? ['#8 QA 提示', '#10 QA 提示', '#20 QA 提示'] : []) };
     },
@@ -217,9 +218,15 @@ test(process.env.QA_SAVES ? '真实组件：建档、切换、恢复、冲突和
       await evaluate("qa.importError=false; qa.createError=true");
       await click('导入');
       await until("document.body.innerText.includes('目录不可写')");
-      await evaluate("qa.createError=false; qa.delayQuery=true");
+      await evaluate("qa.createError=false; qa.delayQuery=true; qa.delayImport=true");
       await click('导入');
+      await until('!!qa.finishImport');
+      await close('importing');
+      await until("qa.closed?.request==='importing' && !qa.closed.allow");
+      assert.equal(await evaluate('Object.keys(qa.disk).length'), 0);
+      await evaluate('qa.delayImport=false; qa.finishImport()');
       await until('!!qa.finishQuery');
+      assert.equal(await evaluate("qa.calls.filter(c=>c.name==='Import').at(-1).args[0]"), 'image');
       await fill('.thought-editor input', '开场');
       await fill('textarea','第一份感想');
       await click('保存片段');
@@ -232,8 +239,10 @@ test(process.env.QA_SAVES ? '真实组件：建档、切换、恢复、冲突和
       await evaluate("qa.delayQuery=false; qa.notes=[]; const song=qa.project.songs[0]; song.score.achievement=98; song.video.url+='0'; song.clip.start_ms=1000");
       await click('JSON 导入');
       await fill('textarea','{}');
+      await evaluate("delete qa.project.songs[1].video");
       await click('导入');
       await until('Object.keys(qa.disk).length===2');
+      assert.equal(await evaluate("qa.calls.filter(c=>c.name==='Import').at(-1).args[0]"), 'json');
       assert.deepEqual(await evaluate(a + '.project.play_order'), []);
       assert.deepEqual(await evaluate(a + '.acknowledged_notes'), [0]);
       await click('识别信息');
@@ -319,6 +328,10 @@ test(process.env.QA_SAVES ? '真实组件：建档、切换、恢复、冲突和
       await until("document.body.innerText.includes('存档已被其他程序修改')");
       await click('另存为新档');
       await until('Object.keys(qa.disk).length===4');
+      assert.equal(await evaluate("Object.values(qa.disk)[3].state.project.songs[0].user.comment"), '保留副本');
+      assert.deepEqual(await evaluate("Object.values(qa.disk)[3].state.project.songs[1].video"), {});
+      assert.equal(await evaluate("Object.values(qa.disk)[1].state.project.songs[1].video===undefined"), true);
+      console.log('PASS：导入中关窗拒绝，图片和 JSON 分流，冲突另存保留默认来源与原档');
       assert.equal(await evaluate("Object.values(qa.disk)[1].state.project.songs[0].user.comment"),'待重试');
       await click('识别信息');
       await evaluate("qa.failure=''; qa.hold=true");
