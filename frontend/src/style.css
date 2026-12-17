@@ -269,3 +269,13 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .save-alert{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:0 0 14px}
 .save-alert span{flex:1;min-width:160px;overflow-wrap:anywhere}
 .page-heading h1,.heading-tag{white-space:nowrap}
+
+@media(max-width:760px){
+  .topbar{height:auto}
+  .topbar nav{flex-wrap:wrap}
+  .nav-item{flex:1 0 23%;min-width:max-content;min-height:44px}
+  .nav-item:nth-child(-n+3){flex-basis:30%}
+  .nav-item:focus-visible{outline:2px solid #e5dced;outline-offset:-4px}
+  .page-heading{flex-wrap:wrap;row-gap:6px}
+  .save-status{order:1;flex-basis:100%;margin:0;padding:0}
+}
