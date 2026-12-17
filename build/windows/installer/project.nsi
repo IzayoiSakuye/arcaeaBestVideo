@@ -32,7 +32,43 @@
 ####
 ## Include the wails tools
 ####
+!ifndef WAILS_INSTALL_SCOPE
+    !define WAILS_INSTALL_SCOPE "user"
+!endif
+!ifndef REQUEST_EXECUTION_LEVEL
+    !define REQUEST_EXECUTION_LEVEL "user"
+!endif
+!if "${WAILS_INSTALL_SCOPE}" != "user"
+    !error "安装范围必须为当前用户"
+!endif
+!if "${REQUEST_EXECUTION_LEVEL}" != "user"
+    !error "安装程序必须以当前用户权限运行"
+!endif
 !include "wails_tools.nsh"
+
+; 清单只在编译时生成，卸载器不执行安装目录中的外部脚本。
+!tempfile ResourceList
+!system 'go run manifest.go "${ResourceList}"' = 0
+!include "${ResourceList}"
+!delfile "${ResourceList}"
+
+!macro CheckDirectory DIR
+    System::Call 'kernel32::GetFileAttributesW(w "${DIR}") i .r0'
+    ${If} $0 != -1
+        ; 只允许普通目录，拒绝符号链接和目录联接。
+        IntOp $0 $0 & 0x410
+        ${If} $0 != 16
+            MessageBox MB_ICONSTOP|MB_OK "路径不是普通目录，请检查后重试。$\r$\n${DIR}" /SD IDOK
+            Abort
+        ${EndIf}
+    ${EndIf}
+!macroend
+
+!macro CheckPaths
+    !insertmacro CheckDirectory "$INSTDIR"
+    !insertmacro CheckDirectory "$INSTDIR\b50_data"
+    !insertmacro CheckResourceDirs
+!macroend
 
 # The version information for this two must consist of 4 parts
 VIProductVersion "${INFO_PRODUCTVERSION}.0"
@@ -63,7 +99,9 @@ ManifestDPIAware true
 !insertmacro MUI_PAGE_INSTFILES # Installing page.
 !insertmacro MUI_PAGE_FINISH # Finished installation page.
 
-!insertmacro MUI_UNPAGE_INSTFILES # Uinstalling page
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "卸载会删除本应用及 b50_data 中的分表存档。若要保留作品，请先备份存档。"
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
 
 !insertmacro MUI_LANGUAGE "SimpChinese" # Set the Language of the installer
 
@@ -73,23 +111,40 @@ ManifestDPIAware true
 
 Name "${INFO_PRODUCTNAME}"
 OutFile "..\..\bin\${INFO_PROJECTNAME}-${ARCH}-installer.exe" # Name of the installer's file.
-!ifdef WAILS_INSTALL_SCOPE
-  !if "${WAILS_INSTALL_SCOPE}" == "user"
-    InstallDir "$LOCALAPPDATA\Programs\${INFO_PRODUCTNAME}"
-  !else
-    InstallDir "$PROGRAMFILES64\${INFO_COMPANYNAME}\${INFO_PRODUCTNAME}"
-  !endif
-!else
-  InstallDir "$PROGRAMFILES64\${INFO_COMPANYNAME}\${INFO_PRODUCTNAME}"
-!endif # Default installing folder ($PROGRAMFILES is Program Files folder).
+InstallDir "$LOCALAPPDATA\Programs\${INFO_PRODUCTNAME}"
+InstallDirRegKey HKCU "${UNINST_KEY}" "InstallLocation"
 ShowInstDetails show # This will always show the installation details.
 
 Function .onInit
    !insertmacro wails.checkArchitecture
+   SetRegView 64
 FunctionEnd
 
 Section
     !insertmacro wails.setShellContext
+    !insertmacro CheckPaths
+    ; 自选目录可能已有其他程序的卸载器，只允许覆盖本产品。
+    ReadRegStr $0 HKCU "${UNINST_KEY}" "DisplayIcon"
+    ReadRegStr $1 HKLM "${UNINST_KEY}" "DisplayIcon"
+    ${If} $0 != "$INSTDIR\${PRODUCT_EXECUTABLE}"
+    ${AndIf} $1 != "$INSTDIR\${PRODUCT_EXECUTABLE}"
+        IfFileExists "$INSTDIR\uninstall.exe" occupied
+        IfFileExists "$INSTDIR\${PRODUCT_EXECUTABLE}" occupied
+        !insertmacro CheckNewResources
+        Goto available
+        occupied:
+        MessageBox MB_ICONSTOP|MB_OK "该目录已有同名文件，请另选目录。$\r$\n$INSTDIR" /SD IDOK
+        Abort
+        available:
+    ${EndIf}
+
+    ClearErrors
+    CreateDirectory "$INSTDIR"
+    GetTempFileName $0 "$INSTDIR"
+    IfErrors 0 +3
+        MessageBox MB_ICONSTOP|MB_OK "无法写入安装目录，请选择当前用户可写的位置。$\r$\n$INSTDIR" /SD IDOK
+        Abort
+    Delete "$0"
 
     !insertmacro wails.webview2runtime
 
@@ -97,19 +152,7 @@ Section
 
     !insertmacro wails.files
 
-    SetOutPath "$INSTDIR\templates"
-    File /r /x *.pkf "..\..\..\templates\*"
-
-    SetOutPath "$INSTDIR\data"
-    File "..\..\..\data\arcaea-catalog.json"
-    File "..\..\..\data\arcaea-backgrounds.json"
-    SetOutPath "$INSTDIR\data\jackets\256"
-    File "..\..\..\data\jackets\256\*.jpg"
-    SetOutPath "$INSTDIR\data\backgrounds\960"
-    File "..\..\..\data\backgrounds\960\*.jpg"
-
-    SetOutPath "$INSTDIR\ocr"
-    File /r "..\..\bin\ocr\*"
+    !insertmacro InstallResources
 
     SetOutPath $INSTDIR
 
@@ -120,14 +163,59 @@ Section
     !insertmacro wails.associateCustomProtocols
 
     !insertmacro wails.writeUninstaller
+    WriteRegStr HKCU "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
 SectionEnd
+
+Function un.RemoveSaves
+    FindFirst $0 $1 "$INSTDIR\b50_data\????????_??????_???*.json"
+    ${DoWhile} $1 != ""
+        System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR\b50_data\$1") i .r2'
+        IntOp $2 $2 & 0x410
+        ${If} $2 == 0
+            StrCpy $3 $1 -5
+            StrCpy $4 '{"format":"arcaea-best-video/project-v1","id":"$3",'
+            StrLen $5 $4
+            ClearErrors
+            FileOpen $2 "$INSTDIR\b50_data\$1" r
+            IfErrors saveError
+            StrCpy $6 ""
+            FileRead $2 $6
+            FileClose $2
+            StrCpy $6 $6 $5
+            ${If} $6 S== $4
+                ClearErrors
+                Delete "$INSTDIR\b50_data\$1"
+                IfErrors saveError
+            ${EndIf}
+        ${EndIf}
+        FindNext $0 $1
+    ${Loop}
+    FindClose $0
+    RMDir "$INSTDIR\b50_data"
+    Return
+    saveError:
+    FindClose $0
+    MessageBox MB_ICONSTOP|MB_OK "无法读取或删除存档 $1，请关闭应用并检查权限后重试。" /SD IDOK
+    Abort
+FunctionEnd
 
 Section "uninstall"
     !insertmacro wails.setShellContext
-
-    RMDir /r "$AppData\${PRODUCT_EXECUTABLE}" # Remove the WebView2 DataPath
-
-    RMDir /r $INSTDIR
+    SetRegView 64
+    ReadRegStr $0 HKCU "${UNINST_KEY}" "InstallLocation"
+    ${If} $0 != "$INSTDIR"
+        MessageBox MB_ICONSTOP|MB_OK "安装目录与当前用户的安装记录不一致，取消卸载。" /SD IDOK
+        Abort
+    ${EndIf}
+    !insertmacro CheckPaths
+    ClearErrors
+    Delete "$INSTDIR\${PRODUCT_EXECUTABLE}"
+    ${If} ${Errors}
+        MessageBox MB_ICONSTOP|MB_OK "请关闭应用并检查安装目录权限后重试卸载。" /SD IDOK
+        Abort
+    ${EndIf}
+    Call un.RemoveSaves
+    !insertmacro UninstallResources
 
     Delete "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk"
     Delete "$DESKTOP\${INFO_PRODUCTNAME}.lnk"
@@ -136,4 +224,5 @@ Section "uninstall"
     !insertmacro wails.unassociateCustomProtocols
 
     !insertmacro wails.deleteUninstaller
+    RMDir "$INSTDIR"
 SectionEnd
