@@ -76,7 +76,8 @@ jobs:
                 method: 'POST', redirect: 'error', signal: AbortSignal.timeout(90000),
                 headers: { Authorization: 'Bearer ' + AI_API_KEY, 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                  model: AI_MODEL, max_tokens: 500,
+                  model: AI_MODEL,
+                  thinking: new URL(base).hostname === 'api.deepseek.com' ? { type: 'disabled' } : undefined,
                   messages: [
                     { role: 'system', content: [
                       '用中文分点概括 PR 的目的和主要变化，每行一个要点，使用纯文本。',
@@ -93,7 +94,14 @@ jobs:
               }
 
               stage = '处理模型输出'
-              const summary = (await response.json()).choices?.[0]?.message?.content || ''
+              const choice = (await response.json()).choices?.[0]
+              const summary = choice?.message?.content
+              if (!summary?.trim()) {
+                core.warning(choice?.finish_reason === 'length'
+                  ? '模型达到长度上限，未生成摘要正文。'
+                  : '模型未返回摘要正文，请检查接口响应格式。')
+                return
+              }
               const lines = summary.split(/\r?\n/).map(line => line
                 .replace(/^\s*[-*•]\s+/, '')
                 .replace(/^\s*\[[^\]]+\]:.*$/, '')
@@ -105,7 +113,7 @@ jobs:
                 .replace(/[\\\x60*_[\]~#|]/g, '\\$&')
                 .trim()).filter(Boolean)
               if (!lines.length) {
-                core.warning('模型未返回可发布的摘要。')
+                core.warning('摘要过滤后没有可发布的内容。')
                 return
               }
 
