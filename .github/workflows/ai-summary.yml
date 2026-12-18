@@ -67,7 +67,7 @@ jobs:
                   if (typeof diff !== 'string' || !diff.trim()) throw new Error('diff 为空')
                   input.diff = diff
                 } catch {
-                  core.warning('无法获取 diff，本次仅使用 PR 描述和文件统计。')
+                  core.warning('更改内容过多，本次仅使用 PR 描述和文件统计。')
                 }
               }
 
@@ -113,7 +113,7 @@ jobs:
                 .replace(/[\\\x60*_[\]~#|]/g, '\\$&')
                 .trim()).filter(Boolean)
               if (!lines.length) {
-                core.warning('摘要过滤后没有可发布的内容。')
+                core.warning('模型未返回摘要。')
                 return
               }
 
