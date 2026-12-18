@@ -1,0 +1,86 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 已推送的版本标签，例如 v1.1.1
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+    steps:
+      - name: 校验标签格式
+        run: |
+          if ($env:RELEASE_TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+\z') { throw '标签格式必须为 vx.y.z' }
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - name: 核对版本
+        run: |
+          $version = (Get-Content wails.json -Raw | ConvertFrom-Json).info.productVersion
+          if ('v' + $version -ne $env:RELEASE_TAG) { throw "标签与 wails.json 版本不一致: $version" }
+      - name: 从工作流所在提交补齐旧标签缺少的资源脚本
+        if: hashFiles('scripts/fetch-release-resources.ts') == ''
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: .release-tools
+          sparse-checkout: scripts/fetch-release-resources.ts
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.4'
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 安装 NSIS
+        run: choco install nsis --no-progress -y
+      - name: 安装 Wails
+        run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.16.0
+      - name: 安装前端依赖
+        working-directory: frontend
+        run: npm ci --include=dev
+      - name: 下载并校验发布资源
+        run: |
+          if (-not (Test-Path -LiteralPath scripts/fetch-release-resources.ts)) {
+            Copy-Item -LiteralPath .release-tools/scripts/fetch-release-resources.ts -Destination scripts/
+          }
+          node scripts/fetch-release-resources.ts
+      - name: 构建应用
+        run: wails build
+      - name: 构建 OCR 组件
+        run: node scripts/build-ocr.ts
+      - name: 构建安装包
+        run: |
+          $env:PATH = 'C:\Program Files (x86)\NSIS;' + $env:PATH
+          wails build -nsis -installscope user
+      - name: 检查安装包
+        run: |
+          if ((Get-Item -LiteralPath 'build/bin/arcaea-best-video-amd64-installer.exe').Length -eq 0) { throw '安装包为空' }
+      - name: 保存安装包
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer-${{ inputs.tag }}
+          path: build/bin/arcaea-best-video-amd64-installer.exe
+          if-no-files-found: error
+      - name: 创建 Draft Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:RELEASE_TAG build/bin/arcaea-best-video-amd64-installer.exe --draft --verify-tag --title $env:RELEASE_TAG --generate-notes
